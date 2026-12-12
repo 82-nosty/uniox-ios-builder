@@ -91,7 +91,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func sendText(_ text: String) {
-        guard let p = peripheral, let c = rxChar, let data = text.data(using: .utf8) else { return }
+        guard let p = peripheral, let c = rxChar, let data = (text + "\n").data(using: .utf8) else { return }
         p.writeValue(data, for: c, type: .withResponse)
     }
 }
