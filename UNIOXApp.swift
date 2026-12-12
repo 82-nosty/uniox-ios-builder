@@ -7,6 +7,7 @@ struct UNIOXApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(.dark)
         }
     }
 }
@@ -31,6 +32,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var doorAngle: Int = 180
     @Published var isAlarm = false
     @Published var alarmSource = "NONE"
+    @Published var needCheck = false
+    @Published var sensorOk = true
+    @Published var lastCheckedTime: String = "-"
 
     override init() {
         super.init()
@@ -58,7 +62,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         isConnected = true
-        statusText = "UNIOX-BUS 연결됨"
+        statusText = "연결됨"
         peripheral.discoverServices([svcUUID])
         rssiTimer?.invalidate()
         rssiTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -69,7 +73,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         isConnected = false
         rssiTimer?.invalidate()
-        statusText = "연결 끊김 · 재연결 대기"
+        statusText = "재연결 대기"
         central.scanForPeripherals(withServices: [svcUUID], options: nil)
     }
 
@@ -99,22 +103,28 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             let parts = msg.split(separator: "|")
             let alarmNow = msg.hasPrefix("ALARM:")
             self.isAlarm = alarmNow
-            if alarmNow, let first = parts.first {
-                self.alarmSource = String(first.dropFirst(6))
-            } else {
-                self.alarmSource = "NONE"
-            }
+            self.alarmSource = alarmNow ? String((parts.first ?? "").dropFirst(6)) : "NONE"
             for p in parts {
                 if p.hasPrefix("T:") { self.temperature = String(p.dropFirst(2)) }
                 else if p.hasPrefix("H:") { self.humidity = String(p.dropFirst(2)) }
                 else if p.hasPrefix("S:") { self.suspicion = Double(p.dropFirst(2)) ?? 0 }
                 else if p.hasPrefix("D:") { self.doorAngle = Int(p.dropFirst(2)) ?? 180 }
+                else if p.hasPrefix("C:") { self.needCheck = (String(p.dropFirst(2)) == "1") }
+                else if p.hasPrefix("K:") { self.sensorOk = (String(p.dropFirst(2)) == "1") }
             }
             if alarmNow && !self.lastAlarmNotified {
                 self.sendLocalNotification(temp: self.temperature)
             }
             self.lastAlarmNotified = alarmNow
         }
+    }
+
+    func markCheckDone() {
+        sendCommand("CHECK:DONE")
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        lastCheckedTime = df.string(from: Date())
+        needCheck = false
     }
 
     func sendCommand(_ cmd: String) {
@@ -124,7 +134,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     private func sendLocalNotification(temp: String) {
         let content = UNMutableNotificationContent()
-        content.title = "UNIOX 차량 갇힘 경보"
+        content.title = "UNIOX Guard 갇힘 경보"
         content.body = "통학버스 내부 움직임이 감지되었습니다. 차내 온도: \(temp)°C"
         content.sound = .default
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
@@ -139,176 +149,135 @@ struct ContentView: View {
     @State private var heatThresh: Double = 30.0
     @State private var showSettings = false
 
+    private let bg = Color(red: 11/255, green: 17/255, blue: 32/255)
+    private let card = Color(red: 17/255, green: 24/255, blue: 39/255)
+    private let border = Color(red: 30/255, green: 41/255, blue: 59/255)
+
+    var heroTitle: String {
+        if ble.isAlarm { return "갇힘 경보 발동" }
+        if !ble.sensorOk { return "센서 확인 필요" }
+        if ble.needCheck { return "탑승자 확인 필요" }
+        return "안전 대기"
+    }
+
+    var heroColor: Color {
+        if ble.isAlarm { return .red }
+        if !ble.sensorOk || ble.needCheck { return .orange }
+        return .green
+    }
+
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(spacing: 16) {
-                    // 연결 상태 카드
+                VStack(spacing: 14) {
+                    // 상단 상태 필
                     HStack {
-                        Circle()
-                            .fill(ble.isConnected ? Color.green : Color.orange)
-                            .frame(width: 10, height: 10)
-                        Text(ble.statusText)
-                            .font(.subheadline.weight(.medium))
+                        Circle().fill(ble.isConnected ? Color.green : Color.orange).frame(width: 9, height: 9)
+                        Text(ble.statusText).font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(ble.isConnected ? "\(ble.rssi) dBm" : "-- dBm")
                             .font(.caption.monospacedDigit())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(.tertiarySystemFill))
-                            .cornerRadius(6)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.white.opacity(0.08)).cornerRadius(999)
                     }
-                    .padding()
-                    .background(Color(.secondarySystemBackground))
-                    .cornerRadius(14)
+                    .padding().background(card).overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1)).cornerRadius(16)
 
-                    // 메인 경보 및 의심도 카드
-                    VStack(spacing: 12) {
+                    // 히어로 상태 카드
+                    VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text(ble.isAlarm ? "갇힘 경보 발동" : "안전 대기")
-                                .font(.title2.bold())
-                                .foregroundColor(ble.isAlarm ? .red : .green)
+                            Text(heroTitle).font(.title2.bold()).foregroundColor(heroColor)
                             Spacer()
                             if ble.isAlarm {
-                                Text(ble.alarmSource)
-                                    .font(.caption.bold())
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.red.opacity(0.2))
-                                    .foregroundColor(.red)
-                                    .cornerRadius(6)
+                                Text(ble.alarmSource).font(.caption.bold())
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(Color.red.opacity(0.2)).foregroundColor(.red).cornerRadius(6)
                             }
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("AI 의심도")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
+                                Text("AI 의심도").font(.caption).foregroundColor(.secondary)
                                 Spacer()
-                                Text("\(Int(ble.suspicion))%")
-                                    .font(.caption.bold().monospacedDigit())
+                                Text("\(Int(ble.suspicion))%").font(.caption.bold().monospacedDigit())
                             }
                             ProgressView(value: min(max(ble.suspicion, 0), 100), total: 100)
-                                .tint(ble.suspicion >= 70 ? .red : (ble.suspicion >= 35 ? .orange : .blue))
+                                .tint(ble.suspicion >= 70 ? .red : (ble.suspicion >= 35 ? .orange : .cyan))
+                        }
+
+                        if ble.needCheck {
+                            Button {
+                                ble.markCheckDone()
+                            } label: {
+                                Text("마지막 하차 확인 완료")
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            }
+                            .buttonStyle(.borderedProminent).tint(.orange)
+                        } else if ble.lastCheckedTime != "-" {
+                            Text("최근 확인 완료: \(ble.lastCheckedTime)").font(.caption).foregroundColor(.secondary)
                         }
                     }
                     .padding()
-                    .background(ble.isAlarm ? Color.red.opacity(0.12) : Color(.secondarySystemBackground))
-                    .cornerRadius(14)
+                    .background(ble.isAlarm ? Color.red.opacity(0.14) : card)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(heroColor.opacity(0.35), lineWidth: 1))
+                    .cornerRadius(16)
 
-                    // 차내 환경 & 출입문 상태
-                    HStack(spacing: 12) {
-                        MetricTile(title: "차내 온도", value: "\(ble.temperature)°C")
-                        MetricTile(title: "차내 습도", value: "\(ble.humidity)%")
-                        MetricTile(title: "출입문", value: ble.doorAngle <= 60 ? "열림" : "닫힘")
+                    // 3열 타일
+                    HStack(spacing: 10) {
+                        MetricTile(title: "차내 온도", value: "\(ble.temperature)°C", card: card, border: border)
+                        MetricTile(title: "차내 습도", value: "\(ble.humidity)%", card: card, border: border)
+                        MetricTile(title: "출입문", value: ble.doorAngle <= 60 ? "열림" : "닫힘", card: card, border: border)
                     }
 
-                    // 원격 제어 버튼
+                    // 원격 제어
                     VStack(spacing: 10) {
-                        HStack(spacing: 10) {
-                            Button {
-                                ble.sendCommand("CLEAR")
-                            } label: {
-                                Text("원격 경보 해제")
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                            .disabled(!ble.isConnected)
-
-                            Button {
-                                ble.sendCommand("TEST")
-                            } label: {
-                                Text("테스트 경보")
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.orange)
-                            .disabled(!ble.isConnected)
+                        Button { ble.sendCommand("CLEAR") } label: {
+                            Text("원격 경보 해제").frame(maxWidth: .infinity).padding(.vertical, 8)
                         }
+                        .buttonStyle(.borderedProminent).tint(.red).disabled(!ble.isConnected)
 
-                        HStack(spacing: 10) {
-                            Button {
-                                ble.sendCommand("DOOR:OPEN")
-                            } label: {
-                                Text("출입문 열기")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(!ble.isConnected)
-
-                            Button {
-                                ble.sendCommand("DOOR:CLOSE")
-                            } label: {
-                                Text("출입문 닫기")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(!ble.isConnected)
+                        HStack(spacing: 8) {
+                            Button { ble.sendCommand("TEST") } label: { Text("테스트").frame(maxWidth: .infinity) }
+                                .buttonStyle(.bordered).tint(.orange).disabled(!ble.isConnected)
+                            Button { ble.sendCommand("DOOR:OPEN") } label: { Text("문 열기").frame(maxWidth: .infinity) }
+                                .buttonStyle(.bordered).disabled(!ble.isConnected)
+                            Button { ble.sendCommand("DOOR:CLOSE") } label: { Text("문 닫기").frame(maxWidth: .infinity) }
+                                .buttonStyle(.bordered).disabled(!ble.isConnected)
                         }
                     }
-                    .padding()
-                    .background(Color(.secondarySystemBackground))
-                    .cornerRadius(14)
+                    .padding().background(card).overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1)).cornerRadius(16)
 
                     // 감도 & 폭염 연동 설정
                     DisclosureGroup("감도 및 폭염 연동 설정", isExpanded: $showSettings) {
                         VStack(spacing: 12) {
-                            HStack {
-                                Text("기본 감도")
-                                Spacer()
-                                Text("\(Int(sens))단계").bold()
-                            }
+                            HStack { Text("기본 감도"); Spacer(); Text("\(Int(sens))단계").bold() }
                             Slider(value: $sens, in: 1...5, step: 1)
-
-                            Toggle("폭염 시 감도 자동 상향", isOn: $tempBoost)
-
-                            HStack {
-                                Text("폭염 기준 온도")
-                                Spacer()
-                                Text("\(String(format: "%.1f", heatThresh))°C").bold()
-                            }
+                            Toggle("폭염 시 기온 비례 자동 가중", isOn: $tempBoost)
+                            HStack { Text("폭염 기준 온도"); Spacer(); Text("\(String(format: "%.1f", heatThresh))°C").bold() }
                             Slider(value: $heatThresh, in: 20...45, step: 0.5)
-
                             Button("설정 저장") {
-                                let cmd = String(format: "CFG:%d,%d,%.1f", Int(sens), tempBoost ? 1 : 0, heatThresh)
-                                ble.sendCommand(cmd)
+                                ble.sendCommand(String(format: "CFG:%d,%d,%.1f", Int(sens), tempBoost ? 1 : 0, heatThresh))
                             }
-                            .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
-                            .disabled(!ble.isConnected)
-                        }
-                        .padding(.top, 8)
+                            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity).disabled(!ble.isConnected)
+                        }.padding(.top, 8)
                     }
-                    .padding()
-                    .background(Color(.secondarySystemBackground))
-                    .cornerRadius(14)
+                    .padding().background(card).overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1)).cornerRadius(16)
                 }
                 .padding()
             }
-            .navigationTitle("UNIOX 관제")
+            .background(bg.ignoresSafeArea())
+            .navigationTitle("UNIOX Guard")
         }
     }
 }
 
 struct MetricTile: View {
-    let title: String
-    let value: String
-
+    let title: String, value: String, card: Color, border: Color
     var body: some View {
         VStack(spacing: 6) {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text(value)
-                .font(.headline.bold().monospacedDigit())
+            Text(title).font(.caption).foregroundColor(.secondary)
+            Text(value).font(.headline.bold().monospacedDigit())
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(Color(.secondarySystemBackground))
-        .cornerRadius(12)
+        .frame(maxWidth: .infinity).padding(.vertical, 14)
+        .background(card).overlay(RoundedRectangle(cornerRadius: 14).stroke(border, lineWidth: 1)).cornerRadius(14)
     }
 }
