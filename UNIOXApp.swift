@@ -7,7 +7,6 @@ struct UNIOXApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -149,10 +148,6 @@ struct ContentView: View {
     @State private var heatThresh: Double = 30.0
     @State private var showSettings = false
 
-    private let bg = Color(red: 11/255, green: 17/255, blue: 32/255)
-    private let card = Color(red: 17/255, green: 24/255, blue: 39/255)
-    private let border = Color(red: 30/255, green: 41/255, blue: 59/255)
-
     var heroTitle: String {
         if ble.isAlarm { return "갇힘 경보 발동" }
         if !ble.sensorOk { return "센서 확인 필요" }
@@ -177,10 +172,10 @@ struct ContentView: View {
                         Spacer()
                         Text(ble.isConnected ? "\(ble.rssi) dBm" : "-- dBm")
                             .font(.caption.monospacedDigit())
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Color.white.opacity(0.08)).cornerRadius(999)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color(.tertiarySystemFill)).cornerRadius(6)
                     }
-                    .padding().background(card).overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1)).cornerRadius(16)
+                    .padding().background(Color(.secondarySystemBackground)).cornerRadius(12)
 
                     // 히어로 상태 카드
                     VStack(alignment: .leading, spacing: 12) {
@@ -217,15 +212,14 @@ struct ContentView: View {
                         }
                     }
                     .padding()
-                    .background(ble.isAlarm ? Color.red.opacity(0.14) : card)
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(heroColor.opacity(0.35), lineWidth: 1))
-                    .cornerRadius(16)
+                    .background(ble.isAlarm ? Color.red.opacity(0.12) : Color(.secondarySystemBackground))
+                    .cornerRadius(12)
 
                     // 3열 타일
                     HStack(spacing: 10) {
-                        MetricTile(title: "차내 온도", value: "\(ble.temperature)°C", card: card, border: border)
-                        MetricTile(title: "차내 습도", value: "\(ble.humidity)%", card: card, border: border)
-                        MetricTile(title: "출입문", value: ble.doorAngle <= 60 ? "열림" : "닫힘", card: card, border: border)
+                        MetricTile(title: "차내 온도", value: "\(ble.temperature)°C")
+                        MetricTile(title: "차내 습도", value: "\(ble.humidity)%")
+                        MetricTile(title: "출입문", value: ble.doorAngle <= 60 ? "열림" : "닫힘")
                     }
 
                     // 원격 제어
@@ -244,7 +238,7 @@ struct ContentView: View {
                                 .buttonStyle(.bordered).disabled(!ble.isConnected)
                         }
                     }
-                    .padding().background(card).overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1)).cornerRadius(16)
+                    .padding().background(Color(.secondarySystemBackground)).cornerRadius(12)
 
                     // 감도 & 폭염 연동 설정
                     DisclosureGroup("감도 및 폭염 연동 설정", isExpanded: $showSettings) {
@@ -260,24 +254,23 @@ struct ContentView: View {
                             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity).disabled(!ble.isConnected)
                         }.padding(.top, 8)
                     }
-                    .padding().background(card).overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1)).cornerRadius(16)
+                    .padding().background(Color(.secondarySystemBackground)).cornerRadius(12)
                 }
                 .padding()
             }
-            .background(bg.ignoresSafeArea())
             .navigationTitle("UNIOX Guard")
         }
     }
 }
 
 struct MetricTile: View {
-    let title: String, value: String, card: Color, border: Color
+    let title: String, value: String
     var body: some View {
         VStack(spacing: 6) {
             Text(title).font(.caption).foregroundColor(.secondary)
             Text(value).font(.headline.bold().monospacedDigit())
         }
         .frame(maxWidth: .infinity).padding(.vertical, 14)
-        .background(card).overlay(RoundedRectangle(cornerRadius: 14).stroke(border, lineWidth: 1)).cornerRadius(14)
+        .background(Color(.secondarySystemBackground)).cornerRadius(12)
     }
 }
