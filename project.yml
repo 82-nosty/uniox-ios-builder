@@ -1,0 +1,18 @@
+name: UNIOX
+options:
+  bundleIdPrefix: kr.uniox
+targets:
+  UNIOX:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - UNIOXApp.swift
+    info:
+      path: Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: kr.uniox.driver
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
