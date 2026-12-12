@@ -1,6 +1,5 @@
 import SwiftUI
 import CoreBluetooth
-import UserNotifications
 
 @main
 struct UNIOXApp: App {
@@ -20,26 +19,21 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var peripheral: CBPeripheral?
     private var rxChar: CBCharacteristic?
     private var rssiTimer: Timer?
-    private var lastAlarmNotified = false
 
     @Published var statusText = "스캔 대기 중"
     @Published var isConnected = false
     @Published var rssi: Int = 0
-    @Published var temperature = "--"
-    @Published var suspicion = "0"
-    @Published var isAlarm = false
-    @Published var rawMessage = "-"
+    @Published var lastAck = "-"
 
     override init() {
         super.init()
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         central = CBCentralManager(delegate: self, queue: nil)
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state == .poweredOn {
-            statusText = "UNIOX-BUS 스캔 중..."
-            central.scanForPeripherals(withServices: [svcUUID], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            statusText = "UNIOX-LCD-TEST 스캔 중..."
+            central.scanForPeripherals(withServices: [svcUUID], options: nil)
         } else {
             statusText = "블루투스를 켜주세요"
         }
@@ -56,10 +50,10 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         isConnected = true
-        statusText = "UNIOX-BUS 연결됨"
+        statusText = "UNIOX-LCD-TEST 연결됨"
         peripheral.discoverServices([svcUUID])
         rssiTimer?.invalidate()
-        rssiTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        rssiTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.peripheral?.readRSSI()
         }
     }
@@ -85,96 +79,62 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let chars = service.characteristics else { return }
         for c in chars {
-            if c.uuid == txUUID {
-                peripheral.setNotifyValue(true, for: c)
-            } else if c.uuid == rxUUID {
-                rxChar = c
-            }
+            if c.uuid == txUUID { peripheral.setNotifyValue(true, for: c) }
+            else if c.uuid == rxUUID { rxChar = c }
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == txUUID, let data = characteristic.value,
               let msg = String(data: data, encoding: .utf8) else { return }
-        DispatchQueue.main.async {
-            self.rawMessage = msg
-            let parts = msg.split(separator: "|")
-            let alarmNow = msg.hasPrefix("ALARM:")
-            self.isAlarm = alarmNow
-            for p in parts {
-                if p.hasPrefix("T:") { self.temperature = String(p.dropFirst(2)) }
-                if p.hasPrefix("S:") { self.suspicion = String(p.dropFirst(2)) }
-            }
-            if alarmNow && !self.lastAlarmNotified {
-                self.sendLocalNotification(temp: self.temperature)
-            }
-            self.lastAlarmNotified = alarmNow
-        }
+        DispatchQueue.main.async { self.lastAck = msg }
     }
 
-    func sendCommand(_ cmd: String) {
-        guard let p = peripheral, let c = rxChar, let data = cmd.data(using: .utf8) else { return }
+    func sendText(_ text: String) {
+        guard let p = peripheral, let c = rxChar, let data = text.data(using: .utf8) else { return }
         p.writeValue(data, for: c, type: .withResponse)
-    }
-
-    private func sendLocalNotification(temp: String) {
-        let content = UNMutableNotificationContent()
-        content.title = "UNIOX 차량 갇힘 경보"
-        content.body = "통학버스 내부 움직임이 감지되었습니다. (차내 온도: \(temp)°C)"
-        content.sound = .defaultCritical
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
     }
 }
 
 struct ContentView: View {
     @StateObject private var ble = BLEManager()
+    @State private var inputText = "HELLO UNIOX"
 
     var body: some View {
         NavigationView {
             VStack(spacing: 16) {
                 HStack {
-                    Circle()
-                        .fill(ble.isConnected ? Color.green : Color.orange)
-                        .frame(width: 10, height: 10)
-                    Text(ble.statusText).font(.subheadline).foregroundColor(.secondary)
+                    Circle().fill(ble.isConnected ? Color.green : Color.orange).frame(width: 10, height: 10)
+                    Text(ble.statusText).font(.subheadline)
                     Spacer()
-                    Text("RSSI: \(ble.rssi) dBm").font(.caption).monospacedDigit()
                 }
-                .padding()
-                .background(Color(.secondarySystemBackground))
-                .cornerRadius(12)
+                .padding().background(Color(.secondarySystemBackground)).cornerRadius(10)
 
-                VStack(spacing: 8) {
-                    Text(ble.isAlarm ? "경보 작동 중" : "정상 대기")
-                        .font(.title2).bold()
-                        .foregroundColor(ble.isAlarm ? .red : .green)
-                    Text("차내 온도: \(ble.temperature)°C · 의심도: \(ble.suspicion)%")
-                        .font(.subheadline)
-                    Text("수신: \(ble.rawMessage)")
-                        .font(.caption).foregroundColor(.secondary)
+                VStack(spacing: 6) {
+                    Text("실시간 BLE 수신 감도").font(.caption).foregroundColor(.secondary)
+                    Text("\(ble.rssi) dBm").font(.system(size: 36, weight: .bold)).monospacedDigit()
+                    Text("ESP32 응답: \(ble.lastAck)").font(.caption).foregroundColor(.secondary)
                 }
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(ble.isAlarm ? Color.red.opacity(0.12) : Color(.secondarySystemBackground))
-                .cornerRadius(12)
+                .frame(maxWidth: .infinity).padding().background(Color(.secondarySystemBackground)).cornerRadius(10)
 
-                HStack(spacing: 12) {
-                    Button("테스트 경보") { ble.sendCommand("TEST") }
+                HStack {
+                    TextField("LCD에 띄울 문자 입력", text: $inputText)
+                        .textFieldStyle(.roundedBorder)
+                    Button("전송") { ble.sendText(inputText) }
                         .buttonStyle(.borderedProminent)
-                        .tint(.orange)
-                        .disabled(!ble.isConnected)
+                        .disabled(!ble.isConnected || inputText.isEmpty)
+                }
 
-                    Button("원격 경보 해제") { ble.sendCommand("CLEAR") }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .disabled(!ble.isConnected)
+                HStack(spacing: 10) {
+                    Button("HELLO") { ble.sendText("HELLO UNIOX") }.buttonStyle(.bordered).disabled(!ble.isConnected)
+                    Button("ALARM") { ble.sendText("ALARM TEST") }.buttonStyle(.bordered).disabled(!ble.isConnected)
+                    Button("CLEAR") { ble.sendText("CLEAR") }.buttonStyle(.bordered).disabled(!ble.isConnected)
                 }
 
                 Spacer()
             }
             .padding()
-            .navigationTitle("UNIOX 관제")
+            .navigationTitle("UNIOX LCD 테스터")
         }
     }
 }
